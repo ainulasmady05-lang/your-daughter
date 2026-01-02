@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <title>Reminiscence | Floating Hologram</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/renderers/CSS2DRenderer.js"></script>
+    
+    <style>
+        body { margin: 0; background: #000; color: white; font-family: 'Courier New', monospace; overflow: hidden; display: flex; align-items: center; justify-content: center; height: 100vh; }
+        #matrix-canvas { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; opacity: 0.15; display: none; }
+
+        /* UI KALKULATOR */
+        #vault-ui { text-align: center; z-index: 100; transition: 0.8s; }
+        .display { background: #1a1a1a; padding: 20px; border-radius: 10px; border: 2px solid #333; margin-bottom: 25px; font-size: 2.2rem; letter-spacing: 12px; color: #ff2d55; text-shadow: 0 0 10px #ff2d55; min-height: 45px; }
+        .keypad { display: grid; grid-template-columns: repeat(3, 85px); gap: 15px; justify-content: center; }
+        .key { width: 85px; height: 85px; background: #222; border: 1px solid #444; border-radius: 50%; color: white; font-size: 1.6rem; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: 0.2s; box-shadow: 0 4px #111; }
+        .key:active { background: #ff2d55; transform: translateY(4px); box-shadow: 0 0px #111; }
+        
+        /* LOADING */
+        #loading-screen { display: none; text-align: center; z-index: 100; }
+        .loader-text { font-size: 1rem; letter-spacing: 5px; color: #ff2d55; margin-bottom: 15px; }
+        .progress-bar { width: 0%; height: 2px; background: #ff2d55; box-shadow: 0 0 15px #ff2d55; transition: 0.1s; }
+
+        /* 3D CORE */
+        #canvas-container { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 5; display: none; }
+        #hint-text { position: fixed; top: 15%; width: 100%; text-align: center; color: #ff2d55; letter-spacing: 3px; font-size: 0.8rem; display: none; z-index: 10; animation: pulse 2s infinite; }
+        
+        /* GAYA NOMBOR TERAPUNG (HOLOGRAM) */
+        .floating-no {
+            color: #fff;
+            font-weight: bold;
+            font-size: 14px;
+            text-shadow: 0 0 8px #ff2d55;
+            background: rgba(255, 45, 85, 0.2);
+            padding: 2px 8px;
+            border-left: 2px solid #ff2d55;
+            pointer-events: none; /* Supaya tak kacau klik pada bintik merah */
+            user-select: none;
+        }
+
+        @keyframes pulse { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; text-shadow: 0 0 10px #ff2d55; } }
+
+        /* POPUP TYPEWRITER */
+        #photo-popup { 
+            position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(0.5); 
+            background: rgba(5, 5, 5, 0.98); padding: 40px; border: 1px solid #ff2d55; 
+            display: none; opacity: 0; transition: 0.5s; z-index: 1000; width: 85%; max-width: 450px; border-radius: 10px;
+        }
+        #typewriter-text { color: #eee; font-size: 1.1rem; line-height: 1.8; text-align: center; min-height: 80px; }
+        #back-btn { margin-top: 30px; background: none; color: #ff2d55; border: 1px solid #ff2d55; padding: 10px 20px; cursor: pointer; width: 100%; font-family: 'Courier New', monospace; transition: 0.3s; text-transform: uppercase; }
+        #back-btn:hover { background: #ff2d55; color: white; }
+    </style>
+</head>
+<body>
+
+    <canvas id="matrix-canvas"></canvas>
+    <audio id="vaultMusic" loop><source src="audio.mp3" type="audio/mpeg"></audio>
+    <div id="hint-text">⇣ ACCESS ENCRYPTED LOGS ⇣</div>
+
+    <div id="vault-ui">
+        <h2 style="letter-spacing: 8px; color: #ff2d55;">REMINISCENCE</h2>
+        <div class="display" id="pin-display"></div>
+        <div class="keypad">
+            <script>for(let i=1; i<=9; i++) document.write(`<div class="key" onclick="press(${i})">${i}</div>`);</script>
+            <div class="key" style="background:#333; font-size:0.9rem;" onclick="clearPin()">CLR</div>
+            <div class="key" onclick="press(0)">0</div>
+            <div class="key" style="background:#ff2d55;" onclick="checkPin()">OK</div>
+        </div>
+    </div>
+
+    <div id="loading-screen">
+        <div class="loader-text">CONNECTING TO CORE...</div>
+        <div style="width:250px; height:2px; background:#111; margin:0 auto;"><div class="progress-bar" id="progress-bar"></div></div>
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <div id="photo-popup">
+        <div id="typewriter-text"></div>
+        <button id="back-btn" onclick="closePhoto()">TERMINATE LOG</button>
+    </div>
+
+    <script>
+        let pin = "";
+        const correctPin = "0202";
+        const memories = [
+            { pos: [3.5, 1.5, 1], text: "Doa mereka adalah 'perisai' paling kuat yang aku ada. Tanpa restu itu, aku takkan sejauh ini." },
+            { pos: [-3.5, 1.5, 1], text: "Tengok tangan ayah yang kasar bekerja, aku belajar maksud pengorbanan yang tak pernah disebut dengan kata-kata." },
+            { pos: [0, -3.8, 1], text: "Suara emak panggil makan... rupa-rupanya itu bunyi paling menenangkan yang aku akan rindu bila jauh." },
+            { pos: [0, 3.8, -1], text: "Mereka tak minta harta, mereka cuma minta anak yang mereka besarkan ini tak lupa jalan pulang." },
+            { pos: [2.5, -2.5, -2], text: "Maafkan aku kalau kejayaan yang aku kejar buatkan aku terlepas waktu-waktu berharga bersama kalian." },
+            { pos: [-2.5, -2.5, -2], text: "Syurga itu di bawah telapak kaki ibu, dan keredaan Allah itu ada pada keredaan ayah. Kekalkan mereka dalam doamu." }
+        ];
+
+        function press(n) { if(pin.length < 4) { pin += n; document.getElementById('pin-display').innerText = "•".repeat(pin.length); } }
+        function clearPin() { pin = ""; document.getElementById('pin-display').innerText = ""; }
+        function checkPin() { if(pin === correctPin) { document.getElementById('vault-ui').style.opacity = "0"; setTimeout(startLoading, 800); } else { alert("WRONG PIN"); clearPin(); } }
+
+        function startLoading() {
+            document.getElementById('vault-ui').style.display = "none";
+            document.getElementById('loading-screen').style.display = "block";
+            let p = 0;
+            let interval = setInterval(() => {
+                p++; document.getElementById('progress-bar').style.width = p + "%";
+                if(p >= 100) { clearInterval(interval); init3D(); }
+            }, 30);
+        }
+
+        function initMatrix() {
+            const c = document.getElementById('matrix-canvas'); const ctx = c.getContext('2d');
+            c.width = window.innerWidth; c.height = window.innerHeight;
+            const drops = Array(Math.floor(c.width/16)).fill(1);
+            setInterval(() => {
+                ctx.fillStyle = "rgba(0,0,0,0.05)"; ctx.fillRect(0,0,c.width,c.height);
+                ctx.fillStyle = "#0F0"; ctx.font = "15px monospace";
+                drops.forEach((y, i) => {
+                    ctx.fillText(String.fromCharCode(Math.random()*128), i*16, y*16);
+                    if(y*16 > c.height && Math.random() > 0.975) drops[i] = 0;
+                    drops[i]++;
+                });
+            }, 40);
+        }
+
+        let scene, camera, renderer, labelRenderer, sphereGroup, lines = [], progress = 0, nodesCreated = false;
+        
+        function init3D() {
+            document.getElementById('loading-screen').style.display = "none";
+            document.getElementById('canvas-container').style.display = "block";
+            document.getElementById('matrix-canvas').style.display = "block";
+            initMatrix();
+            document.getElementById('vaultMusic').play();
+
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+            camera.position.z = 10;
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            // CSS2DRenderer untuk label terapung
+            labelRenderer = new THREE.CSS2DRenderer();
+            labelRenderer.setSize(window.innerWidth, window.innerHeight);
+            labelRenderer.domElement.style.position = 'absolute';
+            labelRenderer.domElement.style.top = '0';
+            labelRenderer.domElement.style.pointerEvents = 'none'; // Biar klik tembus ke bintik merah
+            document.getElementById('canvas-container').appendChild(labelRenderer.domElement);
+
+            sphereGroup = new THREE.Group();
+            scene.add(sphereGroup);
+
+            const baseGeo = new THREE.IcosahedronGeometry(4, 1);
+            const wireframe = new THREE.WireframeGeometry(baseGeo);
+            const posAttr = wireframe.attributes.position;
+
+            for (let i = 0; i < posAttr.count; i += 2) {
+                const targetA = [posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i)];
+                const targetB = [posAttr.getX(i+1), posAttr.getY(i+1), posAttr.getZ(i+1)];
+                const startA = [(Math.random()-0.5)*180, (Math.random()-0.5)*180, (Math.random()-0.5)*180];
+                const startB = [(Math.random()-0.5)*180, (Math.random()-0.5)*180, (Math.random()-0.5)*180];
+                const g = new THREE.BufferGeometry();
+                g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([...startA, ...startB]), 3));
+                const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 }));
+                l.userData = { targetA, targetB };
+                sphereGroup.add(l); lines.push(l);
+            }
+            animate();
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if (progress < 1) {
+                progress += 0.0015;
+                lines.forEach(l => {
+                    const p = l.geometry.attributes.position.array;
+                    for(let j=0; j<3; j++) {
+                        p[j] += (l.userData.targetA[j] - p[j]) * 0.03;
+                        p[j+3] += (l.userData.targetB[j] - p[j+3]) * 0.03;
+                    }
+                    l.material.opacity = progress * 0.4;
+                    l.geometry.attributes.position.needsUpdate = true;
+                });
+
+                if(progress >= 0.98 && !nodesCreated) {
+                    nodesCreated = true;
+                    memories.forEach((m, i) => {
+                        // Bintik Merah
+                        const d = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 16), new THREE.MeshBasicMaterial({ color: 0xff2d55 }));
+                        d.position.set(...m.pos);
+                        d.userData = { id: i };
+                        sphereGroup.add(d);
+
+                        // Nombor Terapung (Hologram)
+                        const nodeLabelDiv = document.createElement('div');
+                        nodeLabelDiv.className = 'floating-no';
+                        nodeLabelDiv.textContent = i + 1;
+                        const nodeLabel = new THREE.CSS2DObject(nodeLabelDiv);
+                        nodeLabel.position.set(0, 0.5, 0); // Letak atas bintik sikit (terapung)
+                        d.add(nodeLabel);
+                    });
+                    document.getElementById('hint-text').style.display = "block";
+                }
+            }
+            sphereGroup.rotation.y += 0.002;
+            renderer.render(scene, camera);
+            labelRenderer.render(scene, camera);
+        }
+
+        let isTyping = false;
+        window.addEventListener('mousedown', (e) => {
+            if(isTyping || progress < 0.95) return;
+            const m = new THREE.Vector2((e.clientX/window.innerWidth)*2-1, -(e.clientY/window.innerHeight)*2+1);
+            const ray = new THREE.Raycaster(); ray.setFromCamera(m, camera);
+            const intersects = ray.intersectObjects(sphereGroup.children);
+            const valid = intersects.find(n => n.object.type === "Mesh");
+            
+            if (valid) {
+                const data = memories[valid.object.userData.id];
+                const display = document.getElementById('typewriter-text');
+                const popup = document.getElementById('photo-popup');
+                display.innerHTML = "";
+                popup.style.display = "block";
+                setTimeout(() => { popup.style.opacity = "1"; popup.style.transform = "translate(-50%, -50%) scale(1)"; }, 10);
+                document.getElementById('hint-text').style.display = "none";
+                isTyping = true;
+                let i = 0;
+                function type() {
+                    if (i < data.text.length) {
+                        display.innerHTML += data.text.charAt(i); i++;
+                        setTimeout(type, 45);
+                    } else { isTyping = false; }
+                }
+                type();
+            }
+        });
+
+        function closePhoto() {
+            const p = document.getElementById('photo-popup');
+            p.style.opacity = "0"; p.style.transform = "translate(-50%, -50%) scale(0.5)";
+            setTimeout(() => { p.style.display = "none"; document.getElementById('hint-text').style.display = "block"; }, 500);
+        }
+    </script>
+</body>
+</html>
